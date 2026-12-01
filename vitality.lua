@@ -35,6 +35,8 @@ do
         },
         FontSize = 14,
         ElementSpacing = 6,
+        MinWindowSize = Vector2.new(560, 460),
+        MenuFadeTime = 0.22,
         TripleTapRadius = 0.22,
         TripleTapWindow = 0.45,
         Animation = {
@@ -1526,9 +1528,16 @@ do
                 Parent = Mark.Instance
             })
             local function Place()
-                Mark.Instance.Position = UDim2.new(0, (BaseX or 0) + Anchor.Instance.AbsoluteSize.X + 4, 0, 0)
+                local Width = Anchor.Instance.AbsoluteSize.X
+                if Anchor.Instance:IsA("TextLabel") then
+                    Width = math.min(Width, Anchor.Instance.TextBounds.X)
+                end
+                Mark.Instance.Position = UDim2.new(0, (BaseX or 0) + Width + 4, 0, 0)
             end
             Library:Connect(Anchor.Instance:GetPropertyChangedSignal("AbsoluteSize"), Place)
+            if Anchor.Instance:IsA("TextLabel") then
+                Library:Connect(Anchor.Instance:GetPropertyChangedSignal("TextBounds"), Place)
+            end
             Place()
             Library:WatchTooltip(Mark, function()
                 Mark:Tween({
@@ -1600,7 +1609,7 @@ do
             local Order = - 1
             for _, Entry in Library.WindowLayers do
                 local Frame = Entry.Frame.Instance
-                if Frame.Visible and Frame.Parent and Frame.Parent.Enabled and Entry.Frame:IsMouseOverFrame() then
+                if Frame.Visible and Frame.Parent and Frame.Parent:IsA("ScreenGui") and Frame.Parent.Enabled and Entry.Frame:IsMouseOverFrame() then
                     local Current = Entry.Layer.Instance.DisplayOrder
                     if Current > Order then
                         Target = Entry
@@ -2538,13 +2547,15 @@ do
                         Parent = Items["Content"].Instance,
                         BackgroundTransparency = 1,
                         Size = UDim2.new(0, 180, 0, 18),
+                        AutomaticSize = Enum.AutomaticSize.X,
                         BorderSizePixel = 0
                     })
                     NewItems["Holder"] = Library:Create("Frame", {
                         Name = "\0",
                         Parent = NewItems["NewKey"].Instance,
                         BackgroundTransparency = 1,
-                        Size = UDim2.new(1, 0, 1, 0),
+                        Size = UDim2.new(0, 0, 1, 0),
+                        AutomaticSize = Enum.AutomaticSize.X,
                         BorderSizePixel = 0
                     })
                     NewItems["Text"] = Library:Create("TextLabel", {
@@ -2574,7 +2585,8 @@ do
                         TextSize = Library.FontSize,
                         Parent = NewItems["Holder"].Instance,
                         TextColor3 = Library.Theme["Accent"],
-                        Text = "always",
+                        Text = "",
+                        Visible = false,
                         AnchorPoint = Vector2.new(1, 0.5),
                         Size = UDim2.new(0, 0, 0, 18),
                         BackgroundTransparency = 1,
@@ -2641,7 +2653,7 @@ do
                     local Accent = Library.Theme["Accent"]
                     local Hex = string.format("#%02X%02X%02X", math.floor(Accent.R * 255 + 0.5), math.floor(Accent.G * 255 + 0.5), math.floor(Accent.B * 255 + 0.5))
                     local Key = (RowKey ~= "" and RowKey ~= "None") and RowKey or "..."
-                    NewItems["Text"].Instance.Text = string.format('<font color="%s">[%s]</font> - %s%s', Hex, Key, RowName, RowMode ~= "" and (" (" .. RowMode .. ")") or "")
+                    NewItems["Text"].Instance.Text = string.format('<font color="%s">[%s]</font> - %s%s', Hex, Key, RowName, RowMode ~= "" and (" (" .. string.lower(RowMode) .. ")") or "")
                 end
                 function NewItems:Set(Name, Mode, Key)
                     RowName = tostring(Name)
@@ -4871,14 +4883,14 @@ do
                     Parent = Library.Holder.Instance,
                     AnchorPoint = Vector2.new(0.5, 0.5),
                     Position = UDim2.new(0.5, 0, 0.5, 0),
-                    Size = UDim2.new(0, 485, 0, 520),
+                    Size = UDim2.new(0, math.max(560, Library.MinWindowSize.X), 0, math.max(540, Library.MinWindowSize.Y)),
                     BorderSizePixel = 0,
                     BackgroundColor3 = Library.Theme["Background"]
                 }):AddToTheme({
                     BackgroundColor3 = 'Background'
                 })
                 Items["MainFrame"]:MakeDraggable()
-                Items["MainFrame"]:MakeResizeable(Vector2.new(440, 440))
+                Items["MainFrame"]:MakeResizeable(Library.MinWindowSize)
                 Library:RegisterWindow(Items["MainFrame"])
                 if IsMobile then
                     Items["Scale"] = Library:Create("UIScale", {
@@ -5504,11 +5516,62 @@ do
                 if Window.UpdateIcons then
                     Window.UpdateIcons()
                 end
-                Items["MainFrame"]:FadeDescendants(Bool, function()
-                    Debounce = false
-                end)
                 for Index, Value in Library.OpenFrames do
                     Value:SetOpen(false)
+                end
+                local Main = Items["MainFrame"].Instance
+                local Layer = Main.Parent
+                local Margin = 8
+                local Group
+                local SavedPosition = Main.Position
+                local SavedAnchor = Main.AnchorPoint
+                local Started = pcall(function()
+                    Main.Visible = true
+                    local Position = Main.AbsolutePosition
+                    local Size = Main.AbsoluteSize
+                    Group = Instance.new("CanvasGroup")
+                    Group.Name = "\0"
+                    Group.BackgroundTransparency = 1
+                    Group.BorderSizePixel = 0
+                    Group.AnchorPoint = Vector2.new(0.5, 0.5)
+                    Group.Size = UDim2.fromOffset(Size.X + Margin * 2, Size.Y + Margin * 2)
+                    Group.Position = UDim2.fromOffset(Position.X + Size.X / 2, Position.Y + Size.Y / 2 + GuiInset)
+                    Group.GroupTransparency = Bool and 1 or 0
+                    local Scale = Instance.new("UIScale")
+                    Scale.Scale = Bool and 0.96 or 1
+                    Scale.Parent = Group
+                    Group.Parent = Layer
+                    Main.AnchorPoint = Vector2.new(0, 0)
+                    Main.Position = UDim2.fromOffset(Margin, Margin)
+                    Main.Parent = Group
+                    local Info = TweenInfo.new(Library.MenuFadeTime or 0.22, Enum.EasingStyle.Quad, Bool and Enum.EasingDirection.Out or Enum.EasingDirection.In)
+                    TweenService:Create(Scale, Info, {
+                        Scale = Bool and 1 or 0.96
+                    }):Play()
+                    local Fade = TweenService:Create(Group, Info, {
+                        GroupTransparency = Bool and 0 or 1
+                    })
+                    Fade.Completed:Once(function()
+                        Main.Parent = Layer
+                        Main.AnchorPoint = SavedAnchor
+                        Main.Position = SavedPosition
+                        Main.Visible = Window.IsOpen
+                        Group:Destroy()
+                        Debounce = false
+                    end)
+                    Fade:Play()
+                end)
+                if not Started then
+                    if Group then
+                        pcall(function()
+                            Main.Parent = Layer
+                            Main.AnchorPoint = SavedAnchor
+                            Main.Position = SavedPosition
+                            Group:Destroy()
+                        end)
+                    end
+                    Main.Visible = Bool
+                    Debounce = false
                 end
             end
             function Window:Center()
@@ -6603,6 +6666,27 @@ do
                     })
                 end)
                 Toggle.Items = Items
+            end
+            do
+                local TextLabel = Items["Text"].Instance
+                local SubLayout = Items["SubElements"].Instance:FindFirstChildOfClass("UIListLayout")
+                TextLabel.AutomaticSize = Enum.AutomaticSize.None
+                TextLabel.TextXAlignment = Enum.TextXAlignment.Left
+                TextLabel.TextTruncate = Enum.TextTruncate.AtEnd
+                local FitText = function()
+                    local Factor = Items["Indicator"].Instance.AbsoluteSize.X / 10
+                    if Factor <= 0 then
+                        Factor = 1
+                    end
+                    local SubWidth = SubLayout and SubLayout.AbsoluteContentSize.X / Factor or 0
+                    local Reserve = 20 + (SubWidth > 0 and SubWidth + 8 or 2) + (Toggle.Tooltip and 24 or 0)
+                    TextLabel.Size = UDim2.new(1, - Reserve, 0, 16)
+                end
+                if SubLayout then
+                    Library:Connect(SubLayout:GetPropertyChangedSignal("AbsoluteContentSize"), FitText)
+                end
+                Library:Connect(Items["Indicator"].Instance:GetPropertyChangedSignal("AbsoluteSize"), FitText)
+                FitText()
             end
             if Toggle.Tooltip then
                 Library:TooltipMark(Items["Toggle"], Items["Text"], Toggle.Tooltip, Toggle.Name, 20)
