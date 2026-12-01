@@ -350,14 +350,80 @@ local function CreateDynamicESP(library, target, drawingType, properties)
     return AddDrawing(wrapper)
 end
 
-local function CreateBoxObjects(properties)
-    local outline = Drawing.new("Square")
-    outline.Color        = properties.Color     or Color3.new(1, 1, 1)
-    outline.Thickness    = properties.Thickness or 1
-    outline.Transparency = properties.Transparency ~= nil and properties.Transparency or 1
-    outline.Filled       = false
-    outline.Visible      = false
+local DARK = Color3.fromRGB(0, 0, 0)
 
+local function newFilledRect()
+    local sq = Drawing.new("Square")
+    sq.Filled    = true
+    sq.Thickness = 1
+    sq.Visible   = false
+    return sq
+end
+
+local function rectDraw(pool, index, at, size, color)
+    local piece = pool[index]
+    if not piece then
+        piece = newFilledRect()
+        pool[index] = piece
+    end
+    piece.Position = at
+    piece.Size     = size
+    piece.Color    = color
+    piece.Visible  = true
+    return index + 1
+end
+
+local function hidePool(pool, from)
+    for i = from, #pool do pool[i].Visible = false end
+end
+
+local function drawBoxPieces(bars, outlines, x1, y1, x2, y2, color, thick, outlineColor, style)
+    local w, h = x2 - x1, y2 - y1
+    local i, o = 1, 1
+    local oc = outlineColor or DARK
+
+    if style == "Corner" or style == "Bracket" then
+        local tall = style == "Bracket"
+        local lx   = math.max(1, math.floor(w * 0.28))
+        local ly   = tall and h or math.max(1, math.floor(h * 0.28))
+
+        o = rectDraw(outlines, o, Vector2.new(x1-1, y1-1),          Vector2.new(lx+2, thick+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x2-lx-1, y1-1),       Vector2.new(lx+2, thick+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x1-1, y2-thick-1),     Vector2.new(lx+2, thick+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x2-lx-1, y2-thick-1), Vector2.new(lx+2, thick+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x1-1, y1-1),           Vector2.new(thick+2, ly+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x2-thick-1, y1-1),     Vector2.new(thick+2, ly+2), oc)
+
+        i = rectDraw(bars, i, Vector2.new(x1,      y1),          Vector2.new(lx,    thick), color)
+        i = rectDraw(bars, i, Vector2.new(x2-lx,   y1),          Vector2.new(lx,    thick), color)
+        i = rectDraw(bars, i, Vector2.new(x1,      y2-thick),    Vector2.new(lx,    thick), color)
+        i = rectDraw(bars, i, Vector2.new(x2-lx,   y2-thick),    Vector2.new(lx,    thick), color)
+        i = rectDraw(bars, i, Vector2.new(x1,      y1),          Vector2.new(thick, ly),    color)
+        i = rectDraw(bars, i, Vector2.new(x2-thick,y1),          Vector2.new(thick, ly),    color)
+
+        if not tall then
+            o = rectDraw(outlines, o, Vector2.new(x1-1,      y2-ly-1),    Vector2.new(thick+2, ly+2), oc)
+            o = rectDraw(outlines, o, Vector2.new(x2-thick-1,y2-ly-1),    Vector2.new(thick+2, ly+2), oc)
+            i = rectDraw(bars, i, Vector2.new(x1,      y2-ly),  Vector2.new(thick, ly), color)
+            i = rectDraw(bars, i, Vector2.new(x2-thick,y2-ly),  Vector2.new(thick, ly), color)
+        end
+    else
+        o = rectDraw(outlines, o, Vector2.new(x1-1, y1-1),          Vector2.new(w+2,     thick+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x1-1, y2-thick-1),    Vector2.new(w+2,     thick+2), oc)
+        o = rectDraw(outlines, o, Vector2.new(x1-1, y1-1),          Vector2.new(thick+2, h+2),     oc)
+        o = rectDraw(outlines, o, Vector2.new(x2-thick-1, y1-1),    Vector2.new(thick+2, h+2),     oc)
+
+        i = rectDraw(bars, i, Vector2.new(x1,      y1),       Vector2.new(w,     thick), color)
+        i = rectDraw(bars, i, Vector2.new(x1,      y2-thick), Vector2.new(w,     thick), color)
+        i = rectDraw(bars, i, Vector2.new(x1,      y1),       Vector2.new(thick, h),     color)
+        i = rectDraw(bars, i, Vector2.new(x2-thick,y1),       Vector2.new(thick, h),     color)
+    end
+
+    hidePool(bars,    i)
+    hidePool(outlines,o)
+end
+
+local function CreateBoxObjects(properties)
     local defaultColors = properties.GradientColors or {
         Color3.fromRGB(255, 0, 0),
         Color3.fromRGB(0, 255, 0),
@@ -378,15 +444,9 @@ local function CreateBoxObjects(properties)
     uig.Rotation = properties.GradientRotation or 0
     uig.Parent   = frame
 
-    local borderDraw = Drawing.new("Square")
-    borderDraw.Filled    = false
-    borderDraw.Thickness = properties.BorderThickness or 1
-    borderDraw.Color     = properties.BorderColor     or Color3.new(0, 0, 0)
-    borderDraw.Visible   = false
-
     return {
-        outline    = outline,
-        borderDraw = borderDraw,
+        bars       = {},
+        outlines   = {},
         frame      = frame,
         uig        = uig,
         colors     = defaultColors,
@@ -433,8 +493,8 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
     local function RemovePlayer(player)
         local obj = espObjects[player]
         if not obj then return end
-        obj.outline:Remove()
-        obj.borderDraw:Remove()
+        for _, p in ipairs(obj.bars)     do p:Remove() end
+        for _, p in ipairs(obj.outlines) do p:Remove() end
         obj.frame:Destroy()
         espObjects[player] = nil
     end
@@ -455,9 +515,9 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
 
         for player, obj in pairs(espObjects) do
             local function hideAll()
-                obj.outline.Visible    = false
-                obj.borderDraw.Visible = false
-                obj.frame.Visible      = false
+                hidePool(obj.bars,    1)
+                hidePool(obj.outlines,1)
+                obj.frame.Visible = false
             end
 
             if not properties.Visible then hideAll() continue end
@@ -483,13 +543,16 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
             local pos, size, onScreen = GetCharacterBox(character, player)
             if not onScreen then hideAll() continue end
 
-            obj.outline.Position    = pos
-            obj.outline.Size        = size
-            obj.outline.Color       = properties.Color       or Color3.new(1, 1, 1)
-            obj.outline.Thickness   = properties.Thickness   or 1
-            obj.outline.Transparency = properties.Transparency ~= nil
-                and properties.Transparency or 1
-            obj.outline.Visible     = true
+            local color = properties.Color or Color3.new(1, 1, 1)
+            local thick = properties.Thickness or 1
+            local style = properties.BoxStyle or "Default"
+            local outlineColor = properties.BorderColor or DARK
+            local x1 = math.floor(pos.X)
+            local y1 = math.floor(pos.Y)
+            local x2 = math.floor(pos.X + size.X)
+            local y2 = math.floor(pos.Y + size.Y)
+
+            drawBoxPieces(obj.bars, obj.outlines, x1, y1, x2, y2, color, thick, outlineColor, style)
 
             local gradEnabled = properties.Gradient ~= false
             obj.frame.Position = UDim2.fromOffset(pos.X, pos.Y)
@@ -506,16 +569,6 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
 
             if properties.GradientColors then
                 obj.uig.Color = buildSequence(properties.GradientColors)
-            end
-
-            if properties.ShowBorder then
-                obj.borderDraw.Position    = pos
-                obj.borderDraw.Size        = size
-                obj.borderDraw.Color       = properties.BorderColor     or Color3.new(0, 0, 0)
-                obj.borderDraw.Thickness   = properties.BorderThickness or 1
-                obj.borderDraw.Visible     = true
-            else
-                obj.borderDraw.Visible = false
             end
         end
     end)
@@ -538,12 +591,10 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
 
         UpdateColor = function(self, newColor)
             properties.Color = newColor
-            for _, obj in pairs(self.Objects) do obj.outline.Color = newColor end
         end,
 
         UpdateThickness = function(self, thickness)
             properties.Thickness = thickness
-            for _, obj in pairs(self.Objects) do obj.outline.Thickness = thickness end
         end,
 
         UpdateFillTransparency = function(self, alpha)
@@ -582,6 +633,10 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
             properties.GradientSpin = state
         end,
 
+        UpdateBoxStyle = function(self, style)
+            properties.BoxStyle = style
+        end,
+
         UpdateGradient = function(self, state)
             properties.Gradient = state
             for _, obj in pairs(self.Objects) do
@@ -599,7 +654,6 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
 
         UpdateOutlineColor = function(self, color)
             properties.BorderColor = color
-            for _, obj in pairs(self.Objects) do obj.borderDraw.Color = color end
         end,
 
         UpdateTeamCheck = function(self, state)
