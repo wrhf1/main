@@ -467,9 +467,10 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
         box.Size         = properties.Size         or Vector2.new(100, 100)
         return AddDrawing({
             Object             = box,
-            UpdateVisible      = function(self, state)   self.Object.Visible = state end,
-            UpdateOutlineColor = function(self, color)   properties.BorderColor = color end,
-            Remove             = function(self)          self.Object:Remove() end,
+            UpdateVisible      = function(self, state) self.Object.Visible = state end,
+            UpdateColor        = function(self, color) self.Object.Color = color end,
+            UpdateOutlineColor = function(self, color) properties.BorderColor = color end,
+            Remove             = function(self)        self.Object:Remove() end,
         })
     end
 
@@ -582,9 +583,9 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
             properties.Visible = state
             if not state then
                 for _, obj in pairs(self.Objects) do
-                    obj.outline.Visible    = false
-                    obj.borderDraw.Visible = false
-                    obj.frame.Visible      = false
+                    for _, bar in ipairs(obj.bars) do bar.Visible = false end
+                    for _, outline in ipairs(obj.outlines) do outline.Visible = false end
+                    obj.frame.Visible = false
                 end
             end
         end,
@@ -691,6 +692,7 @@ function DrawingLibrary:MakeText(targetOrProperties, properties)
             UpdateFont      = function(self, v) self.Object.Font     = v end,
             UpdatePosition  = function(self, v) self.Object.Position = v end,
             UpdateColor     = function(self, v) self.Object.Color    = v end,
+            UpdateOutlineColor = function(self, v) self.Object.OutlineColor = v end,
             UpdateVisible   = function(self, v) self.Object.Visible  = v end,
             Remove          = function(self)    self.Object:Remove() end,
         })
@@ -717,9 +719,14 @@ function DrawingLibrary:MakeLine(targetOrProperties, properties)
         line.Transparency = properties.Transparency or 1
         line.From         = properties.From         or Vector2.new(0, 0)
         line.To           = properties.To           or Vector2.new(100, 100)
+        -- OutlineColor is stored only (Drawing "Line" has no native outline rendering) -
+        -- kept here so callers have a consistent color-picker slot alongside the main color.
+        properties.OutlineColor = properties.OutlineColor or Color3.new(0, 0, 0)
         return AddDrawing({
             Object        = line,
             UpdateVisible = function(self, state) self.Object.Visible = state end,
+            UpdateColor   = function(self, color) self.Object.Color = color end,
+            UpdateOutlineColor = function(self, color) properties.OutlineColor = color end,
             Remove        = function(self)        self.Object:Remove() end,
         })
     elseif type(targetOrProperties) == "string" then
@@ -855,6 +862,17 @@ function DrawingLibrary:MakeFov(properties)
     local radius   = properties.Radius or 100
     local isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
+    -- outline ring drawn just outside the main circle, same radius + offset
+    local fovOutline = Drawing.new("Circle")
+    fovOutline.Visible      = properties.Visible or false
+    fovOutline.Color        = properties.OutlineColor or Color3.new(0, 0, 0)
+    fovOutline.Thickness    = (properties.Thickness or 1) + 2
+    fovOutline.Transparency = properties.Transparency ~= nil and properties.Transparency or 1
+    fovOutline.Filled       = false
+    fovOutline.Radius       = radius
+    fovOutline.NumSides     = properties.NumSides or 64
+    fovOutline.ZIndex       = 0
+
     local fovCircle = Drawing.new("Circle")
     fovCircle.Visible      = properties.Visible      or false
     fovCircle.Color        = properties.Color        or Color3.new(1, 1, 1)
@@ -893,6 +911,7 @@ function DrawingLibrary:MakeFov(properties)
 
     local fovObject = {
         Circle    = fovCircle,
+        Outline   = fovOutline,
         Frame     = fovFrame,
         Gradient  = fovUIG,
         Connection = nil,
@@ -900,18 +919,32 @@ function DrawingLibrary:MakeFov(properties)
         UpdateRadius = function(self, r)
             properties.Radius   = r
             self.Circle.Radius  = r
+            self.Outline.Radius = r
             self.Frame.Size     = UDim2.fromOffset(r * 2, r * 2)
         end,
 
         UpdateVisible = function(self, state)
-            properties.Visible  = state
-            self.Circle.Visible = state
-            self.Frame.Visible  = state and (properties.Fill ~= false)
+            properties.Visible   = state
+            self.Circle.Visible  = state
+            self.Outline.Visible = state
+            self.Frame.Visible   = state and (properties.Fill ~= false)
         end,
 
         UpdateColor = function(self, color)
             properties.Color    = color
             self.Circle.Color   = color
+        end,
+
+        UpdateOutlineColor = function(self, color)
+            properties.OutlineColor = color
+            self.Outline.Color = color
+        end,
+
+        -- "Mouse" (default), "Target" (sticks to the closest target on screen while one exists),
+        -- "Barrel" (sticks to the weapon muzzle screen position until a target is found).
+        -- Only one mode is active at a time - setting one clears the others.
+        UpdateStickMode = function(self, mode)
+            properties.StickMode = mode
         end,
 
         UpdateFillTransparency = function(self, alpha)
@@ -1001,9 +1034,60 @@ function DrawingLibrary:MakeFov(properties)
         Remove = function(self)
             if self.Connection then self.Connection:Disconnect(); self.Connection = nil end
             if self.Circle     then self.Circle:Remove() end
+            if self.Outline    then self.Outline:Remove() end
             if self.Frame      then self.Frame:Destroy() end
         end,
     }
+
+    -- Finds the closest-to-center living, non-teammate player on screen and returns its
+    -- screen position - used by StickMode "Target" to recenter the FOV circle on it.
+    local function findClosestOnScreenPos(refCenter)
+        local best, bestDist = nil, math.huge
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Character
+                and player.Character:FindFirstChild("HumanoidRootPart")
+            then
+                if properties.IgnoreTeammates
+                    and player.Team == LocalPlayer.Team
+                    and player.Team ~= nil
+                then continue end
+                local humanoid = player.Character:FindFirstChild("Humanoid")
+                if humanoid and humanoid.Health > 0 then
+                    local targetPart = player.Character:FindFirstChild("Head")
+                        or player.Character:FindFirstChild("HumanoidRootPart")
+                    if targetPart then
+                        local pos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+                        if onScreen then
+                            local dist = (Vector2.new(pos.X, pos.Y) - refCenter).Magnitude
+                            if dist < bestDist then
+                                bestDist = dist
+                                best = Vector2.new(pos.X, pos.Y)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    -- StickMode "Barrel": projects the local weapon muzzle to screen space, falling back to
+    -- the character's HumanoidRootPart if no tool/muzzle part can be found.
+    local function findBarrelScreenPos()
+        local char = LocalPlayer.Character
+        if not char then return nil end
+        local tool = char:FindFirstChildOfClass("Tool")
+        local part
+        if tool then
+            part = tool:FindFirstChild("Muzzle", true) or tool:FindFirstChild("Barrel", true)
+                or tool:FindFirstChildWhichIsA("BasePart", true)
+        end
+        part = part or char:FindFirstChild("HumanoidRootPart")
+        if not part then return nil end
+        local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+        if not onScreen then return nil end
+        return Vector2.new(pos.X, pos.Y)
+    end
 
     fovObject.Connection = RunService.RenderStepped:Connect(function(dt)
         if not fovObject.Circle then fovObject.Connection:Disconnect() return end
@@ -1016,8 +1100,16 @@ function DrawingLibrary:MakeFov(properties)
             center = UserInputService:GetMouseLocation()
         end
 
+        local stickMode = properties.StickMode
+        if stickMode == "Target" then
+            center = findClosestOnScreenPos(center) or center
+        elseif stickMode == "Barrel" then
+            center = findBarrelScreenPos() or center
+        end
+
         local r = fovObject.Circle.Radius
-        fovObject.Circle.Position = center
+        fovObject.Circle.Position  = center
+        fovObject.Outline.Position = center
         fovObject.Frame.Position  = UDim2.fromOffset(center.X - r, center.Y - r)
         fovObject.Frame.Size      = UDim2.fromOffset(r * 2, r * 2)
 
