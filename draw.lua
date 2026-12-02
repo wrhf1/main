@@ -541,6 +541,13 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
             local humanoid  = character:FindFirstChild("Humanoid")
             if not humanoid or humanoid.Health <= 0 then hideAll() continue end
 
+            if properties.MaxDistance then
+                local root = character:FindFirstChild("HumanoidRootPart")
+                if root and (Camera.CFrame.Position - root.Position).Magnitude > properties.MaxDistance then
+                    hideAll() continue
+                end
+            end
+
             local pos, size, onScreen = GetCharacterBox(character, player)
             if not onScreen then hideAll() continue end
 
@@ -659,6 +666,10 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
 
         UpdateTeamCheck = function(self, state)
             properties.IgnoreTeammates = state
+        end,
+
+        UpdateMaxDistance = function(self, dist)
+            properties.MaxDistance = dist
         end,
 
         Remove = function(self)
@@ -792,6 +803,12 @@ function DrawingLibrary:MakeHighlight(targetOrProperties, properties)
                         and player.Team == LocalPlayer.Team
                         and player.Team ~= nil
                     then enabled = false end
+                    if enabled and properties.MaxDistance then
+                        local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+                        if root and (Camera.CFrame.Position - root.Position).Magnitude > properties.MaxDistance then
+                            enabled = false
+                        end
+                    end
                     if properties.TeamColors then
                         local team  = player.Team
                         local color = (team and properties.TeamColors[team.Name])
@@ -822,6 +839,9 @@ function DrawingLibrary:MakeHighlight(targetOrProperties, properties)
             end,
             UpdateTeamCheck = function(self, state)
                 properties.IgnoreTeammates = state
+            end,
+            UpdateMaxDistance = function(self, dist)
+                properties.MaxDistance = dist
             end,
             UpdateTeamColors = function(self, colors)
                 properties.TeamColors = colors
@@ -860,7 +880,6 @@ function DrawingLibrary:MakeFov(properties)
     properties = properties or {}
 
     local radius   = properties.Radius or 100
-    local isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
     -- outline ring drawn just outside the main circle, same radius + offset
     local fovOutline = Drawing.new("Circle")
@@ -1092,13 +1111,10 @@ function DrawingLibrary:MakeFov(properties)
     fovObject.Connection = RunService.RenderStepped:Connect(function(dt)
         if not fovObject.Circle then fovObject.Connection:Disconnect() return end
 
-        local center
-        if isMobile then
-            local vp = Camera.ViewportSize
-            center   = Vector2.new(vp.X / 2, vp.Y / 2)
-        else
-            center = UserInputService:GetMouseLocation()
-        end
+        -- Игра всегда от первого лица (зум заблокирован, курсор не двигается как в обычной игре),
+        -- прицел всегда в центре экрана - GetMouseLocation() здесь не отражает направление взгляда.
+        local vp = Camera.ViewportSize
+        local center = Vector2.new(vp.X / 2, vp.Y / 2)
 
         local stickMode = properties.StickMode
         if stickMode == "Target" then
@@ -1254,6 +1270,13 @@ function DrawingLibrary:MakeHealthBar(target, properties)
             local humanoid  = character:FindFirstChild("Humanoid")
             if not humanoid or humanoid.Health <= 0 then hideAll() continue end
 
+            if properties.MaxDistance then
+                local root = character:FindFirstChild("HumanoidRootPart")
+                if root and (Camera.CFrame.Position - root.Position).Magnitude > properties.MaxDistance then
+                    hideAll() continue
+                end
+            end
+
             local pos, size, onScreen = GetCharacterBox(character, player)
             if not onScreen then hideAll() continue end
 
@@ -1383,6 +1406,10 @@ function DrawingLibrary:MakeHealthBar(target, properties)
 
         UpdateTeamCheck = function(self, state)
             properties.IgnoreTeammates = state
+        end,
+
+        UpdateMaxDistance = function(self, dist)
+            properties.MaxDistance = dist
         end,
 
         Remove = function(self)
