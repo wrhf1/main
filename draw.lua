@@ -17,8 +17,12 @@ local Camera           = workspace.CurrentCamera
 local function getRoot()
     local ok, hui = pcall(gethui)
     if ok and hui then return hui end
-    return game:GetService("CoreGui")
+    local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok2 and cg then return cg end
+    return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 end
+
+local _guiRoot = getRoot()
 
 local DARK = Color3.fromRGB(0, 0, 0)
 local WHITE = Color3.new(1, 1, 1)
@@ -33,7 +37,7 @@ local _espGui do
     sg.ResetOnSpawn   = false
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.DisplayOrder   = MAX_DISPLAY_ORDER
-    sg.Parent         = getRoot()
+    sg.Parent         = _guiRoot
     _espGui           = sg
 end
 
@@ -557,9 +561,9 @@ function DrawingLibrary:MakeBox(targetOrProperties, properties)
         local maxDist      = properties.MaxDistance
         local thick        = properties.Thickness   or 1
         local baseColor    = properties.Color or WHITE
-        local gradEnabled  = properties.Gradient ~= false
-        local fillEnabled  = gradEnabled and (properties.Fill ~= false)
-        local cornerGrad   = properties.CornerGradient ~= false
+        local gradEnabled  = properties.Gradient == true
+        local fillEnabled  = gradEnabled and (properties.Fill == true)
+        local cornerGrad   = properties.CornerGradient == true
         local cornerSpeed  = properties.CornerGradientMovingSpeed or properties.MovingSpeed or 1
         local fillGradSpeed = properties.FillGradientMovingSpeed or 0
         local outlineColor = properties.OutlineColor or DARK
@@ -923,7 +927,7 @@ function DrawingLibrary:_CreateDynamicESP(target, drawingType, properties)
     table.insert(connections, renderConn)
     table.insert(self.ESPConnections, renderConn)
 
-    local wrapper = {
+    local wrapperData = {
         Objects = espObjects,
         UpdateVisible       = function(self, state) properties.Visible = state end,
         UpdateTeamCheck     = function(self, state) properties.IgnoreTeammates = state end,
@@ -937,12 +941,26 @@ function DrawingLibrary:_CreateDynamicESP(target, drawingType, properties)
         UpdateHiddenOnly    = function(self, s)  properties.HiddenOnly      = s  end,
         UpdateHiddenColor   = function(self, c)  properties.HiddenColor     = c  end,
         UpdateUseHiddenColor = function(self, s) properties.UseHiddenColor  = s  end,
+        UpdateOutlineColor  = function(self, c) properties.OutlineColor = c end,
         Remove = function(self)
             for _, conn in pairs(connections) do if conn.Disconnect then conn:Disconnect() end end
             for _, data in pairs(self.Objects) do data.obj:Destroy() end
             self.Objects = {}
         end,
     }
+    local wrapper = setmetatable(wrapperData, {
+        __index = function(_, k)
+            if k == "From" then return properties.From
+            elseif k == "To" then return properties.To
+            end
+        end,
+        __newindex = function(_, k, v)
+            if k == "From" then properties.From = v
+            elseif k == "To" then properties.To = v
+            else rawset(wrapperData, k, v)
+            end
+        end,
+    })
     return AddDrawing(wrapper)
 end
 
@@ -1166,7 +1184,7 @@ function DrawingLibrary:MakeHighlight(targetOrProperties, properties)
         properties = targetOrProperties
         local hl = Instance.new("Highlight")
         hl.Adornee             = properties.Adornee or nil
-        hl.Parent              = properties.Parent or getRoot()
+        hl.Parent              = properties.Parent or _guiRoot
         hl.FillColor           = properties.FillColor or WHITE
         hl.OutlineColor        = properties.OutlineColor or WHITE
         hl.FillTransparency    = properties.FillTransparency or 0.5
@@ -1189,7 +1207,7 @@ function DrawingLibrary:MakeHighlight(targetOrProperties, properties)
                 if old then old:Destroy() end
                 local hl = Instance.new("Highlight")
                 hl.Adornee             = char
-                hl.Parent              = properties.Parent or getRoot()
+                hl.Parent              = properties.Parent or _guiRoot
                 hl.FillColor           = properties.FillColor or WHITE
                 hl.OutlineColor        = properties.OutlineColor or WHITE
                 hl.FillTransparency    = properties.FillTransparency or 0.5
@@ -1350,7 +1368,7 @@ function DrawingLibrary:MakeCircle(properties)
         end,
     }
 
-    if properties.CornerGradient ~= false then
+    if properties.CornerGradient == true then
         circObj.Connection = RunService.RenderStepped:Connect(function(dt)
             local speed = properties.MovingSpeed or 1
             gradPhase = (gradPhase + dt * speed) % 1
@@ -1387,7 +1405,7 @@ function DrawingLibrary:MakeFov(properties)
     -- Corner gradient on stroke
     local strokeGrad = Instance.new("UIGradient")
     strokeGrad.Color = buildSequence(defaultColors)
-    strokeGrad.Enabled = properties.CornerGradient ~= false
+    strokeGrad.Enabled = properties.CornerGradient == true
     strokeGrad.Parent = fovStroke
 
     local outlineFrame = Instance.new("Frame")
@@ -1409,7 +1427,7 @@ function DrawingLibrary:MakeFov(properties)
     fillFrame.BackgroundColor3 = WHITE
     fillFrame.BackgroundTransparency = properties.FillTransparency or 0.7
     fillFrame.Size = UDim2.fromOffset(radius * 2, radius * 2)
-    fillFrame.Visible = properties.Visible and (properties.Fill ~= false) or false
+    fillFrame.Visible = properties.Visible and (properties.Fill == true) or false
     fillFrame.ZIndex = 3
     fillFrame.Parent = _espGui
 
@@ -1462,7 +1480,7 @@ function DrawingLibrary:MakeFov(properties)
         UpdateVisible = function(self, state)
             table.clear(last); properties.Visible = state
             fovFrame.Visible = state; outlineFrame.Visible = state
-            fillFrame.Visible = state and (properties.Fill ~= false)
+            fillFrame.Visible = state and (properties.Fill == true)
         end,
         UpdateColor = function(self, c) properties.Color = c; fovStroke.Color = c end,
         UpdateOutlineColor = function(self, c) properties.OutlineColor = c; outlineStroke.Color = c end,
@@ -1477,8 +1495,8 @@ function DrawingLibrary:MakeFov(properties)
             local nc, seq = patchColor(base, i, c); properties.GradientColors = nc
             fovUIG.Color = seq; strokeGrad.Color = seq
         end,
-        UpdateGradient = function(self, s) table.clear(last); properties.Gradient = s; fovUIG.Enabled = s; fillFrame.Visible = s and (properties.Fill ~= false) and (properties.Visible or false) end,
-        UpdateFill = function(self, s) table.clear(last); properties.Fill = s; fillFrame.Visible = s and (properties.Gradient ~= false) and (properties.Visible or false) end,
+        UpdateGradient = function(self, s) table.clear(last); properties.Gradient = s; fovUIG.Enabled = s; fillFrame.Visible = s and (properties.Fill == true) and (properties.Visible or false) end,
+        UpdateFill = function(self, s) table.clear(last); properties.Fill = s; fillFrame.Visible = s and (properties.Gradient == true) and (properties.Visible or false) end,
         UpdateCornerGradient = function(self, s) properties.CornerGradient = s; strokeGrad.Enabled = s end,
         UpdateMovingSpeed = function(self, s) properties.MovingSpeed = s end,
 
@@ -1539,18 +1557,18 @@ function DrawingLibrary:MakeFov(properties)
             fillFrame.Position = UDim2.fromOffset(cx - r, cy - r)
         end
 
-        local gradEnabled = properties.Gradient ~= false
-        local fv = gradEnabled and (properties.Fill ~= false)
+        local gradEnabled = properties.Gradient == true
+        local fv = gradEnabled and (properties.Fill == true)
         if last.fv ~= fv then last.fv = fv; fillFrame.Visible = fv end
         if last.ge ~= gradEnabled then last.ge = gradEnabled; fovUIG.Enabled = gradEnabled end
 
-        if gradEnabled and properties.GradientSpin ~= false then
+        if gradEnabled and properties.GradientSpin == true then
             gradSpin = (gradSpin + dt * (properties.GradientSpeed or 90)) % 360
             fovUIG.Rotation = gradSpin
         end
 
         -- Corner gradient animation on stroke
-        if properties.CornerGradient ~= false then
+        if properties.CornerGradient == true then
             local speed = properties.MovingSpeed or 1
             cornerPhase = (cornerPhase + dt * speed) % 1
             strokeGrad.Offset = Vector2.new(cornerPhase * 2 - 1, 0)
